@@ -59,6 +59,7 @@ void ErgMode::prepareMode() {
   _resetSpinUp();
   tableSeekHeldCadence = false;
   historySettledAt     = 0;
+  levelStepSign        = 0;
   prevWatts.setTarget(0);
   ergTimer = millis();
   if (active) {
@@ -1203,34 +1204,49 @@ bool ErgMode::_steppedLevelStep(int measuredError, int32_t& position) {
   if (target != levelTarget) {
     levelTarget      = target;
     levelTargetSince = nowMs;
+    levelStepSign    = 0;
   }
   if (nowMs - levelTargetSince < ERG_STEPPED_PERSIST_MS) {
     levelErrorSign = 0;
     return false;
   }
-  const int band    = _steppedHoldWatts(target, cadence);
-  // Step only past half a level (uncapped, unlike the hold band): a one-level move then always lands closer to the
-  // target, so it cannot bounce between two levels when a level is worth 20 W or more (review).
-  const double halfLevel = _wattsPerLevel(target, cadence) / 2.0;
-  if (!_hasSteppedFeedback() || band <= ERG_STEPPED_HOLD_WATTS || transitionTarget != INT32_MIN || tableCorrectionNeedsProgress || isTableSeeking() ||
-      abs(measuredError) <= halfLevel || std::abs(responseTrend) >= ERG_STEPPED_LEVEL_STEADY_WPS) {
+  // Cheap gates first: the hold band and half-level estimate each cost a slope lookup and two map interpolations.
+  if (!_hasSteppedFeedback() || transitionTarget != INT32_MIN || tableCorrectionNeedsProgress || isTableSeeking() ||
+      std::abs(responseTrend) >= ERG_STEPPED_LEVEL_STEADY_WPS) {
     levelErrorSign = 0;
     return false;
   }
-  const int sign     = measuredError > 0 ? 1 : -1;
-  const uint32_t now = millis();
+  const int sign = measuredError > 0 ? 1 : -1;
+  // One level step per target and direction: never back the other way on the same target. Half a level is only an
+  // estimate: when a real level is worth more watts, both neighbours sit beyond it and steps bounced 50->51->50 every
+  // ~6 s (Nov 28 Fable review, simulated: 12.5 W/level estimated, 16 W real, 240 W between them). The hold band and
+  // PID own the rest.
+  if (levelStepSign != 0 && sign != levelStepSign) {
+    levelErrorSign = 0;
+    return false;
+  }
+  const int band = _steppedHoldWatts(target, cadence);
+  // Step only past half a level (uncapped, unlike the hold band): a one-level move then lands closer to the target
+  // when the estimate holds (review).
+  const double halfLevel = _wattsPerLevel(target, cadence) / 2.0;
+  if (band <= ERG_STEPPED_HOLD_WATTS || abs(measuredError) <= halfLevel) {
+    levelErrorSign = 0;
+    return false;
+  }
   if (sign != levelErrorSign) {
     levelErrorSign  = sign;
-    levelErrorSince = now;
+    levelErrorSince = nowMs;
   }
-  // Like the stepped hold: a residual of ERG_STEPPED_IMMEDIATE_WATTS or more moves at once, a smaller one must persist.
-  if (abs(measuredError) < ERG_STEPPED_IMMEDIATE_WATTS && now - levelErrorSince < ERG_STEPPED_PERSIST_MS) return false;
+  // Like the stepped hold: a residual of ERG_STEPPED_IMMEDIATE_WATTS or more moves at once (waiting let PID creep past
+  // the next level first), a smaller one must persist.
+  if (abs(measuredError) < ERG_STEPPED_IMMEDIATE_WATTS && nowMs - levelErrorSince < ERG_STEPPED_PERSIST_MS) return false;
   const int level = rtConfig->resistance.getValue();
   int32_t center = 0, uncertainty = 0;
   if (!powerTable->ftmsCalibration.estimateHalf(2 * (level + sign), center, uncertainty)) return false;
   center = std::max(rtConfig->getMinStep(), std::min(rtConfig->getMaxStep(), center));
   if ((static_cast<int64_t>(center) - ss2k->getCurrentPosition()) * sign <= 0) return false;   // already past it: PID owns it
   levelErrorSign = 0;
+  levelStepSign  = static_cast<int8_t>(sign);
   SS2K_LOG(ERG_MODE_LOG_TAG, "Level step: %dw -> %dw, resistance %d -> %d, position %d", rtConfig->watts.getValue(), target, level, level + sign, center);
   position = center;
   return true;
@@ -1243,6 +1259,13 @@ bool ErgMode::_steppedHold(int measuredError) {
   if (!stepped || transitionTarget != INT32_MIN || tableCorrectionNeedsProgress || abs(measuredError) >= ERG_STEPPED_IMMEDIATE_WATTS) {
     steppedErrorSign = 0;
     return false;
+  }
+  // The target sits between two levels: a level step was made toward it and the residual is now the other way. Stay on
+  // this level rather than let PID nudge the knob back and forth across the boundary (Nov 28 Fable review: with level
+  // steps blocked from reversing, PID crossed it 18 times in 60 s; level steps bounced 10 times before).
+  if (levelStepSign != 0 && levelTarget == rtConfig->watts.getTarget() && (measuredError > 0 ? 1 : -1) != levelStepSign) {
+    steppedErrorSign = 0;
+    return true;
   }
   if (abs(measuredError) <= _steppedHoldWatts(rtConfig->watts.getTarget(), rtConfig->cad.getValue())) {
     steppedErrorSign = 0;

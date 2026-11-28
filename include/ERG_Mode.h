@@ -170,6 +170,7 @@ class ErgMode {
   uint32_t levelErrorSince          = 0;
   int levelTarget                   = 0;  // the target the level step last saw, and since when: never during a ramp
   uint32_t levelTargetSince         = 0;
+  int8_t levelStepSign              = 0;  // the direction of the last level step on levelTarget: never stepped back
   double _wattsPerLevel(int target, int cadence) const;
   int _steppedHoldWatts(int target, int cadence) const;
   bool _steppedLevelStep(int measuredError, int32_t& position);

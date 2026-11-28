@@ -791,6 +791,33 @@ int main(int argc,char** argv) {
     }
     table.ftmsCalibration=FtmsCalibration::Map{}; table.realSlope=false;
     return 0;
+  } else if(scenario=="stepped_level_bounce") {
+    // Nov 28 Fable review: half a level is an estimate. Map as in stepped_level_step run 1 (~12.5 W/level estimated),
+    // but the bike's real levels are 16 W apart: 232 W at level 50, 248 W at level 51, target 240 W. Both
+    // neighbours sit more than the estimated half level away, so steps bounced 50->51->50 every ~6 s (10 in 60 s).
+    // Now one level step per target and direction, then it stays on that level (the residual the other way is held).
+    logs.clear(); controller.resetTableConfidence(); controller.prepareMode();
+    table.ftmsCalibration=FtmsCalibration::Map{};
+    trainTrustedLow(5,240);
+    table.realSlope=true;
+    const int here=table.lookup(240,85);
+    auto& m=table.ftmsCalibration; m.source=1; m.maximum=24482;
+    m.position[1]=here+75; m.position[0]=m.position[1]-150*35/2; m.position[2]=m.position[1]+150*33/2;
+    assert(m.valid());
+    const int32_t boundary=m.position[1];   // the R50.5 crossing: below it level 50, above it 51
+    motor.current=motor.target=here; rtConfig->setTargetIncline(here);
+    int levelSteps=0, levelChanges=0, lastLevel=50;
+    for(uint32_t t=40000;t<=100000;t+=1000) {
+      const int32_t pos=std::max(rtConfig->getMinStep(),std::min(rtConfig->getMaxStep(),static_cast<int32_t>(rtConfig->getTargetIncline())));
+      const int level=pos>=boundary?51:50;
+      if(level!=lastLevel) { ++levelChanges; lastLevel=level; }
+      clockMs=t; rtConfig->resistance.setValue(level,false); step(t,level==50?232:248);
+    }
+    for(const auto& line:logs) if(line.find("Level step")!=std::string::npos) ++levelSteps;
+    printf("stepped_level_bounce: %d level steps, %d level changes in 60 s\n",levelSteps,levelChanges); fflush(stdout);
+    assert(levelSteps<=1 && levelChanges<=1);
+    table.ftmsCalibration=FtmsCalibration::Map{}; table.realSlope=false;
+    return 0;
   } else if(scenario=="stepped_level_ramp") {
     // Bike+ replay, Nov 25 ramp: a level step in a ramp started a feedback wait that held the knob ~5 s while the
     // target moved on. Coarse map as in stepped_level_step run 1; the target rises 3 W every second, power 12 W short.
@@ -2235,6 +2262,9 @@ class TestErgFeedback(unittest.TestCase):
 
     def test_stepped_level_step(self):
         subprocess.run([str(self.exe), "stepped_level_step"], check=True)
+
+    def test_stepped_level_bounce(self):
+        subprocess.run([str(self.exe), "stepped_level_bounce"], check=True)
 
     def test_stepped_arrived_climb_bounds_braking(self):
         for sensitivity in (3, 5, 10):
