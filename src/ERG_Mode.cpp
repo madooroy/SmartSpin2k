@@ -1256,16 +1256,20 @@ bool ErgMode::_steppedHold(int measuredError) {
   // Only bikes reporting real resistance levels through Grupetto qualify (see _hasSteppedFeedback()).
   const bool stepped = _hasSteppedFeedback();
   // Never hold while a transition, table move or recovery still owns the knob.
+  // The target sits between two levels: a level step was made toward it and the residual is now the other way. Stay on
+  // this level rather than let PID nudge the knob back across the boundary (Nov 28 Fable review: with level steps
+  // blocked from reversing, PID crossed it 18 times in 60 s; level steps bounced 10 times before). Up to one estimated
+  // level (at least ERG_STEPPED_IMMEDIATE_WATTS), whatever the immediate threshold says (Codex review): a straddle
+  // never misses by more than about one level; a bigger miss is a real change, and PID corrects it.
+  if (stepped && transitionTarget == INT32_MIN && !tableCorrectionNeedsProgress && levelStepSign != 0 &&
+      levelTarget == rtConfig->watts.getTarget() && (measuredError > 0 ? 1 : -1) != levelStepSign &&
+      abs(measuredError) <= std::max<double>(ERG_STEPPED_IMMEDIATE_WATTS, _wattsPerLevel(rtConfig->watts.getTarget(), rtConfig->cad.getValue()))) {
+    steppedErrorSign = 0;
+    return true;
+  }
   if (!stepped || transitionTarget != INT32_MIN || tableCorrectionNeedsProgress || abs(measuredError) >= ERG_STEPPED_IMMEDIATE_WATTS) {
     steppedErrorSign = 0;
     return false;
-  }
-  // The target sits between two levels: a level step was made toward it and the residual is now the other way. Stay on
-  // this level rather than let PID nudge the knob back and forth across the boundary (Nov 28 Fable review: with level
-  // steps blocked from reversing, PID crossed it 18 times in 60 s; level steps bounced 10 times before).
-  if (levelStepSign != 0 && levelTarget == rtConfig->watts.getTarget() && (measuredError > 0 ? 1 : -1) != levelStepSign) {
-    steppedErrorSign = 0;
-    return true;
   }
   if (abs(measuredError) <= _steppedHoldWatts(rtConfig->watts.getTarget(), rtConfig->cad.getValue())) {
     steppedErrorSign = 0;

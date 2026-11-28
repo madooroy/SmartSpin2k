@@ -816,6 +816,14 @@ int main(int argc,char** argv) {
     for(const auto& line:logs) if(line.find("Level step")!=std::string::npos) ++levelSteps;
     printf("stepped_level_bounce: %d level steps, %d level changes in 60 s\n",levelSteps,levelChanges); fflush(stdout);
     assert(levelSteps<=1 && levelChanges<=1);
+    // A bigger miss the other way (the rider surges +40 W, well beyond one estimated level) is a real change: PID
+    // corrects it, the hold doesn't keep the knob where it is.
+    {
+      const int held=rtConfig->getTargetIncline();
+      for(uint32_t t=101000;t<=104000;t+=1000) { clockMs=t; rtConfig->resistance.setValue(51,false); step(t,280); }
+      printf("stepped_level_bounce: +40 W surge %d -> %d\n",held,(int)rtConfig->getTargetIncline()); fflush(stdout);
+      assert(static_cast<int>(rtConfig->getTargetIncline())<held);
+    }
     table.ftmsCalibration=FtmsCalibration::Map{}; table.realSlope=false;
     return 0;
   } else if(scenario=="stepped_level_ramp") {
