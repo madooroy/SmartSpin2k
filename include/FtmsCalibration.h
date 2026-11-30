@@ -25,6 +25,8 @@ constexpr uint32_t STABLE_MS = 10000;
 constexpr uint32_t OFFSET_STABLE_MS = 30000;
 constexpr uint32_t INTERVAL_MS = 60000;
 constexpr uint32_t FRESH_MS = 2500;
+// A position sync of up to this many levels keeps ERG's power table trusted (Stepper.cpp syncFtmsPosition).
+constexpr int TABLE_TRUST_SYNC_LEVELS = 2;
 
 inline uint32_t checksum(const uint8_t* bytes, size_t size) {
   uint32_t hash = 2166136261u;
@@ -59,6 +61,11 @@ struct Map {
     return true;
   }
   bool matches(uint32_t device, int32_t range) const { return valid() && source == device && maximum == range; }
+  // Mean motor steps per whole resistance level across the map (level2 holds twice the resistance); 0 if invalid.
+  int32_t stepsPerLevel() const {
+    if (!valid()) return 0;
+    return static_cast<int32_t>((static_cast<int64_t>(position[COUNT - 1]) - position[0]) * 2 / (level2[COUNT - 1] - level2[0]));
+  }
 
   // Interpolate only inside measured support. A full local level covers the
   // two quantized observations; 40 extra steps is a policy allowance for noise.

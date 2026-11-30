@@ -770,8 +770,14 @@ void SS2K::syncFtmsPosition() {
   ftmsSimulationOffset = static_cast<int32_t>(offset);
   if (positionMode) rtConfig->setTargetIncline(static_cast<int32_t>(corrected));
   ++powerTable->positionEpoch;
-  ergMode->resetTableConfidence();
-  SS2K_LOG(MAIN_LOG_TAG, "FTMS position sync: resistance=%d steps=%d->%d correction=%d (no motor move)", sample.value, current, currentPosition, delta);
+  // A correction of up to TABLE_TRUST_SYNC_LEVELS keeps the power table trusted: a direct seek then lands within about
+  // that far and PID finishes it. Dropping trust made the next effort climb in 30% steps with 2.5 s power waits: on
+  // Nov 29 a -269-step sync (1.2 levels) 4 s before a 378 W effort took it ~25 s to arrive.
+  const int32_t levelSteps = powerTable->ftmsCalibration.stepsPerLevel();
+  const bool keepTrust = levelSteps > 0 && (delta < 0 ? -delta : delta) <= FtmsCalibration::TABLE_TRUST_SYNC_LEVELS * levelSteps;
+  if (!keepTrust) ergMode->resetTableConfidence();
+  SS2K_LOG(MAIN_LOG_TAG, "FTMS position sync: resistance=%d steps=%d->%d correction=%d (no motor move, table %s)", sample.value, current, currentPosition,
+           delta, keepTrust ? "trust kept" : "untrusted");
 }
 
 void SS2K::_findFTMSHome(bool bothDirections) {

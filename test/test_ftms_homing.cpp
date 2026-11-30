@@ -655,6 +655,8 @@ void TestFtmsHoming::test_stationary_drift_guard() {
   int32_t center, uncertainty;
   TEST_ASSERT_TRUE(map.estimateHalf(100, center, uncertainty));
   TEST_ASSERT_FALSE(map.estimateHalf(8, center, uncertainty));
+  TEST_ASSERT_EQUAL_INT32(300, map.stepsPerLevel());  // 150 steps per half level
+  TEST_ASSERT_EQUAL_INT32(0, FtmsCalibration::Map{}.stepsPerLevel());
   // Start cooldown through a real correction, including across clock rollover.
   auto primeCooldown = [&](FtmsCalibration::DriftGuard& guard, uint32_t end) {
     for (uint32_t elapsed = 0; elapsed <= FtmsCalibration::STABLE_MS; elapsed += 1000) {
