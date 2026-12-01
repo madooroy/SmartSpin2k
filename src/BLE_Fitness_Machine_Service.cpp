@@ -136,7 +136,7 @@ void BLE_Fitness_Machine_Service::update() {
   // Notify the cycling power measurement characteristic
   // Need to set the value before notifying so that read works correctly.
   fitnessMachineIndoorBikeData->setValue(ftmsIndoorBikeData.data(), ftmsIndoorBikeData.size());
-  fitnessMachineIndoorBikeData->notify();
+  spinBLEServer.notifyAll(fitnessMachineIndoorBikeData);
 
   // Also notify DirCon TCP clients about Indoor Bike Data
   DirConManager::notifyCharacteristic(NimBLEUUID(FITNESSMACHINESERVICE_UUID), fitnessMachineIndoorBikeData->getUUID(), ftmsIndoorBikeData.data(), ftmsIndoorBikeData.size());
@@ -335,10 +335,10 @@ void BLE_Fitness_Machine_Service::processFTMSWrite() {
     }
     // not checking for subscription because a write request would have triggered this
     fitnessMachineControlPoint->setValue(returnValue.data(), returnValue.size());
-    fitnessMachineControlPoint->notify();
+    spinBLEServer.notifyAll(fitnessMachineControlPoint);
     if (fitnessMachineTrainingStatus->getValue() != ftmsTrainingStatus) {
       fitnessMachineTrainingStatus->setValue(ftmsTrainingStatus);
-      fitnessMachineTrainingStatus->notify();
+      spinBLEServer.notifyAll(fitnessMachineTrainingStatus);
       // Also notify DirCon TCP clients
       DirConManager::notifyCharacteristic(NimBLEUUID(FITNESSMACHINESERVICE_UUID), fitnessMachineTrainingStatus->getUUID(), ftmsTrainingStatus.data(), ftmsTrainingStatus.size());
     }
@@ -346,7 +346,7 @@ void BLE_Fitness_Machine_Service::processFTMSWrite() {
     // value (announceTargetPower), an app writing that target back still gets its status.
     if (fitnessMachineStatusCharacteristic->getValue() != ftmsStatus || (!ftmsStatus.empty() && ftmsStatus[0] == FitnessMachineStatus::TargetPowerChanged)) {
       fitnessMachineStatusCharacteristic->setValue(ftmsStatus);
-      fitnessMachineStatusCharacteristic->notify();
+      spinBLEServer.notifyAll(fitnessMachineStatusCharacteristic);
       // Also notify DirCon TCP clients
       DirConManager::notifyCharacteristic(NimBLEUUID(FITNESSMACHINESERVICE_UUID), fitnessMachineStatusCharacteristic->getUUID(), ftmsStatus.data(), ftmsStatus.size());
     }
@@ -364,7 +364,7 @@ void BLE_Fitness_Machine_Service::announceTargetPower(int watts) {
   uint8_t status[3] = {FitnessMachineStatus::TargetPowerChanged, 0, 0};
   put_le16s(&status[1], static_cast<int16_t>(std::clamp(watts, static_cast<int>(INT16_MIN), static_cast<int>(INT16_MAX))));
   fitnessMachineStatusCharacteristic->setValue(status, sizeof(status));
-  fitnessMachineStatusCharacteristic->notify();
+  spinBLEServer.notifyAll(fitnessMachineStatusCharacteristic);
   DirConManager::notifyCharacteristic(NimBLEUUID(FITNESSMACHINESERVICE_UUID), fitnessMachineStatusCharacteristic->getUUID(), status, sizeof(status));
   SS2K_LOG(FMTS_SERVER_LOG_TAG, "Announced target power %dw", watts);
 }
@@ -374,7 +374,7 @@ bool BLE_Fitness_Machine_Service::spinDown(uint8_t response) {
   // Set the value of the characteristic
   fitnessMachineStatusCharacteristic->setValue(spinStatus, sizeof(spinStatus));
   // Notify the connected client
-  fitnessMachineStatusCharacteristic->notify();
+  spinBLEServer.notifyAll(fitnessMachineStatusCharacteristic);
   SS2K_LOG(FMTS_SERVER_LOG_TAG, "Sent SpinDown Status: 0x%02X", response);
   // Also notify DirCon TCP clients about the status change
   DirConManager::notifyCharacteristic(NimBLEUUID(FITNESSMACHINESERVICE_UUID), fitnessMachineStatusCharacteristic->getUUID(), spinStatus, sizeof(spinStatus));
