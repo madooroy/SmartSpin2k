@@ -158,9 +158,14 @@ static int centralLinkGapEvent(struct ble_gap_event* event, void* /*arg*/) {
       break;
     }
     case BLE_GAP_EVENT_DISCONNECT: {
+      const uint16_t conn = event->disconnect.conn.conn_handle;
       portENTER_CRITICAL(&centralLinkLock);
-      centralLinkSubscribers.removeConnection(event->disconnect.conn.conn_handle);
+      centralLinkSubscribers.removeConnection(conn);
       portEXIT_CRITICAL(&centralLinkLock);
+      // MyServerCallbacks::onDisconnect only hears about links that came in through advertising, so tell the ERG failsafe
+      // here too: an app that set a target over our own link and then lost it must not leave that target held. A no-op
+      // unless this link wrote the control point last; a second call for an advertising link changes nothing.
+      ErgFailsafe::noteDisconnect(ErgFailsafe::BLE, conn, millis());
       break;
     }
     default:
@@ -184,7 +189,7 @@ void SpinBLEServer::notifyCentralLinks(NimBLECharacteristic* characteristic) {
     if (om == nullptr) return;  // out of buffers: the next update sends again
     // The stack frees [om] in both cases.
     const int rc = useIndication[i] ? ble_gatts_indicate_custom(conns[i], attr, om) : ble_gatts_notify_custom(conns[i], attr, om);
-    if (rc != 0 && rc != BLE_HS_EALREADY) {
+    if (rc != 0) {
       SS2K_LOGW(BLE_SERVER_LOG_TAG, "Send to our own link failed (conn %d, handle %d): rc=%d", conns[i], attr, rc);
     }
   }
