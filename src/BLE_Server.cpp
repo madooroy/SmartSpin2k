@@ -126,7 +126,9 @@ void BLERequestMtuExchange(uint16_t connectionHandle) {
 // tablet (Gregario) reaches our services over that link. NimBLE-cpp records subscriptions only for links that came in
 // through advertising, so such a client could write the control point but never heard back (Dec 1 2026). Every GAP event
 // reaches this listener; it records subscriptions on links where we are the central and the server sends to them too.
-static constexpr size_t kCentralLinkSubscriptions = 12;  // a few apps x the notify/indicate characteristics
+// Every CCCD write on such a link is recorded (Service Changed, custom ones too): one full FTMS+CPS+CSC+HR client takes
+// 7-9 entries, so 16 leaves room for a second app (6 bytes each).
+static constexpr size_t kCentralLinkSubscriptions = 16;
 static CentralLinkSubscribers<kCentralLinkSubscriptions> centralLinkSubscribers;
 static portMUX_TYPE centralLinkLock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -198,7 +200,16 @@ void SpinBLEServer::notifyCentralLinks(NimBLECharacteristic* characteristic) {
     // The stack frees [om] in both cases.
     const int rc = useIndication[i] ? ble_gatts_indicate_custom(conns[i], attr, om) : ble_gatts_notify_custom(conns[i], attr, om);
     if (rc != 0) {
-      SS2K_LOGW(BLE_SERVER_LOG_TAG, "Send to our own link failed (conn %d, handle %d): rc=%d", conns[i], attr, rc);
+      // A failure that lasts (a congested link) would warn twice a second per characteristic: say it when the
+      // error changes, or every 10 s while it goes on. (Shared by the tasks that send; only the logging depends on it.)
+      static int lastRc            = 0;
+      static unsigned long lastLog = 0;
+      const unsigned long now      = millis();
+      if (rc != lastRc || now - lastLog >= 10000) {
+        SS2K_LOGW(BLE_SERVER_LOG_TAG, "Send to our own link failed (conn %d, handle %d): rc=%d", conns[i], attr, rc);
+        lastRc  = rc;
+        lastLog = now;
+      }
     }
   }
 }
