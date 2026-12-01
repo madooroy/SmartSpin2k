@@ -58,8 +58,11 @@ void TestCentralLinkSubscribers::test_disconnect_forgets_only_that_link(void) {
   subs.update(1, kBikeData, true, false);
   subs.update(1, kControlPoint, false, true);
   subs.update(2, kBikeData, true, false);
+  TEST_ASSERT_TRUE(subs.contains(1, kControlPoint));
   subs.removeConnection(1);
   TEST_ASSERT_EQUAL_UINT(1, subs.size());
+  TEST_ASSERT_FALSE_MESSAGE(subs.contains(1, kControlPoint), "a send already copied for a gone link is skipped");
+  TEST_ASSERT_TRUE(subs.contains(2, kBikeData));
 
   uint16_t conns[4];
   bool indicate[4];

@@ -79,6 +79,14 @@ class CentralLinkSubscribers {
     return n;
   }
 
+  /** Still subscribed (checked again right before a send: the link may have gone, and its handle been reused). */
+  bool contains(uint16_t connHandle, uint16_t attrHandle) const {
+    for (const auto& e : entries) {
+      if (e.connHandle == connHandle && e.attrHandle == attrHandle) return true;
+    }
+    return false;
+  }
+
   size_t size() const {
     size_t n = 0;
     for (const auto& e : entries) {

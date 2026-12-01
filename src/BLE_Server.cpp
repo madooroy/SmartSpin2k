@@ -162,10 +162,12 @@ static int centralLinkGapEvent(struct ble_gap_event* event, void* /*arg*/) {
       portENTER_CRITICAL(&centralLinkLock);
       centralLinkSubscribers.removeConnection(conn);
       portEXIT_CRITICAL(&centralLinkLock);
-      // MyServerCallbacks::onDisconnect only hears about links that came in through advertising, so tell the ERG failsafe
-      // here too: an app that set a target over our own link and then lost it must not leave that target held. A no-op
-      // unless this link wrote the control point last; a second call for an advertising link changes nothing.
-      ErgFailsafe::noteDisconnect(ErgFailsafe::BLE, conn, millis());
+      // MyServerCallbacks::onDisconnect hears only about links that came in through advertising, so tell the ERG failsafe
+      // about our own links here: an app that set a target over one and then lost it must not leave that target held.
+      // noteDisconnect acts only when this link is the one that wrote the control point last (a sensor dropping is not).
+      if (event->disconnect.conn.role == BLE_GAP_ROLE_MASTER) {
+        ErgFailsafe::noteDisconnect(ErgFailsafe::BLE, conn, millis());
+      }
       break;
     }
     default:
@@ -185,6 +187,12 @@ void SpinBLEServer::notifyCentralLinks(NimBLECharacteristic* characteristic) {
   if (n == 0) return;
   const NimBLEAttValue value = characteristic->getValue();
   for (size_t i = 0; i < n; i++) {
+    // The copy above can go stale: a link that went away (its handle possibly reused by a new one) was removed from the
+    // table on its disconnect, and a new link is only added by its own subscription. Check again right before sending.
+    portENTER_CRITICAL(&centralLinkLock);
+    const bool stillSubscribed = centralLinkSubscribers.contains(conns[i], attr);
+    portEXIT_CRITICAL(&centralLinkLock);
+    if (!stillSubscribed) continue;
     os_mbuf* om = ble_hs_mbuf_from_flat(value.data(), value.size());
     if (om == nullptr) return;  // out of buffers: the next update sends again
     // The stack frees [om] in both cases.
